@@ -1,5 +1,7 @@
 package com.spinfit.bike.ble;
 
+import com.spinfit.bike.core.ResistanceScale;
+
 /**
  * 单车数据源抽象：BLE 真实设备或内置演示单车都实现同一接口。
  *
@@ -30,7 +32,8 @@ public interface BikeSource {
     /** 一帧实时数据。字段是否可用由 xxxValid 决定，未使用的值一律填 -1。 */
     final class Sample {
         public float powerW = -1, cadenceRpm = -1, speedKph = -1;
-        public int heartRate = -1, resistance = -1;
+        public int heartRate = -1;
+        public float resistance = -1;
         public float distanceKm = -1, calories = -1;
         public boolean powerValid, cadenceValid, speedValid, hrValid,
                 resistanceValid, distanceValid, caloriesValid;
@@ -64,9 +67,9 @@ public interface BikeSource {
     final class WriteResult {
         public final boolean sent;          // 是否已提交 BLE 控制流程（可能排队），实际生效需看遥测确认
         public final boolean supported;     // 单车是否声明支持程序控阻
-        public final int requestedLevel;    // APP 想设置的档位
+        public final float requestedLevel;  // APP 想设置的档位
         public final String message;        // 面向用户的一句话说明
-        public WriteResult(boolean sent, boolean supported, int requestedLevel, String message) {
+        public WriteResult(boolean sent, boolean supported, float requestedLevel, String message) {
             this.sent = sent; this.supported = supported;
             this.requestedLevel = requestedLevel; this.message = message;
         }
@@ -81,7 +84,9 @@ public interface BikeSource {
     String address();
 
     /** 写入目标阻力，返回结构化结果（不再只返回 boolean）。 */
-    WriteResult writeResistance(int level, int resistanceMax);
+    WriteResult writeResistance(float level);
+    default ResistanceScale resistanceScale() { return ResistanceScale.DEFAULT; }
+    default boolean resistanceScaleReady() { return true; }
     /** 写入目标功率（FTMS 0x2AD9 / 私有协议尽力而为）。 */
     boolean writeTargetPower(int watts);
 
@@ -94,8 +99,8 @@ public interface BikeSource {
     boolean supportsResistanceTarget();
     /** 是否已获得 FTMS 控制权（RequestControl 成功）。 */
     boolean hasControl();
-    /** 单车最近一次实际阻力遥测（目标状态不作为实测），-1 表示未知。 */
-    int actualResistance();
+    /** 单车最近一次实际阻力遥测（目标状态不作为实测），NaN 表示未知。 */
+    float actualResistance();
     /** 连接/协议诊断摘要（供 UI 与日志显示）。 */
     String diagnostics();
 }

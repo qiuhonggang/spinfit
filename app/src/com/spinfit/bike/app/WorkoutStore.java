@@ -6,10 +6,10 @@ import com.spinfit.bike.ble.BikeSource;
 import com.spinfit.bike.core.*;
 import java.util.*;
 
-/** Schema 2 adds speed summaries, per-point distance, and explicit heart-rate source. */
+/** Local ride summaries and samples, with migrations for existing installations. */
 public final class WorkoutStore extends SQLiteOpenHelper {
     public WorkoutStore(Context c){this(c,"spinfit_workouts.db");}
-    public WorkoutStore(Context c,String name){super(c.getApplicationContext(),name,null,2);}
+    public WorkoutStore(Context c,String name){super(c.getApplicationContext(),name,null,3);}
     @Override public void onConfigure(SQLiteDatabase d){d.setForeignKeyConstraintsEnabled(true);}
     @Override public void onCreate(SQLiteDatabase d){
         d.execSQL("CREATE TABLE rides(id INTEGER PRIMARY KEY AUTOINCREMENT,started INTEGER,name TEXT,program TEXT,device TEXT,demo INTEGER,status TEXT,seconds INTEGER DEFAULT 0,distance REAL,calories REAL,avg_power REAL,avg_cad REAL,avg_hr REAL,max_power REAL,max_hr REAL,avg_speed REAL,max_speed REAL,speed_basis TEXT,hr_device TEXT)");
@@ -22,6 +22,11 @@ public final class WorkoutStore extends SQLiteOpenHelper {
             d.execSQL("ALTER TABLE points ADD COLUMN distance REAL");d.execSQL("ALTER TABLE points ADD COLUMN hr_source TEXT");
             d.execSQL("UPDATE rides SET avg_speed=(SELECT AVG(speed) FROM points WHERE points.ride=rides.id AND speed>=0),max_speed=(SELECT MAX(speed) FROM points WHERE points.ride=rides.id AND speed>=0),speed_basis='legacy_samples'");
             // Historical totals remain intact. Never synthesize missing historical distance samples.
+        }
+        if(old<3){
+            // Some version 1 databases lack a cascading foreign key on points.
+            d.delete("points","ride IN (SELECT id FROM rides WHERE demo=1)",null);
+            d.delete("rides","demo=1",null);
         }
     }
     public void recover(){ContentValues v=new ContentValues();v.put("status","interrupted");getWritableDatabase().update("rides",v,"status='active'",null);}
@@ -41,7 +46,8 @@ public final class WorkoutStore extends SQLiteOpenHelper {
                 nullable(q,"power",s.powerValid?s.powerW:-1);nullable(q,"cadence",s.cadenceValid?s.cadenceRpm:-1);
                 nullable(q,"hr",s.hrValid?s.heartRate:-1);nullable(q,"speed",s.speedValid?s.speedKph:-1);
                 nullable(q,"distance",s.distanceValid&&stats.distanceSeen?stats.distance:-1);
-                nullable(q,"resistance",s.resistanceValid?s.resistance:-1);q.put("target",m.targetPowerW);q.put("hr_source",s.hrValid?s.hrSource:"");
+                if(s.resistanceValid&&Float.isFinite(s.resistance))q.put("resistance",s.resistance);else q.putNull("resistance");
+                q.put("target",m.targetPowerW);q.put("hr_source",s.hrValid?s.hrSource:"");
                 d.insertOrThrow("points",null,q);
             }
             d.setTransactionSuccessful();

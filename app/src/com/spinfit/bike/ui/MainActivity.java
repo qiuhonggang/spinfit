@@ -1,41 +1,270 @@
 package com.spinfit.bike.ui;
-import android.app.*;
-import android.content.*;
-import android.os.*;
-import android.view.*;
-import android.widget.*;
-import com.spinfit.bike.app.*;
-import com.spinfit.bike.ble.*;
-import com.spinfit.bike.core.*;
-import java.util.*;
-public final class MainActivity extends Activity implements BikeSession.StateListener{
- private CoursePicker coursePicker;private int selectedCourse;private boolean restorePicker;
- private int tab=0;private BikeSession session;private TextView device,deviceSub;private final Handler h=new Handler();
- private final Runnable refresh=new Runnable(){public void run(){updateDevice();h.postDelayed(this,1500);}};
- @Override protected void onCreate(Bundle b){super.onCreate(b);session=BikeSession.get();session.init(this);tab=b!=null?b.getInt("tab",0):getIntent().getIntExtra("tab",0);session.addStateListener(this);if(b!=null){selectedCourse=b.getInt("selected_course",0);restorePicker=b.getBoolean("course_picker",false);}}
- @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);tab=i.getIntExtra("tab",0);render();}
- @Override protected void onResume(){super.onResume();render();h.post(refresh);if(restorePicker){restorePicker=false;chooseCourse(true);}}
- @Override protected void onPause(){h.removeCallbacks(refresh);super.onPause();}
- @Override protected void onSaveInstanceState(Bundle b){b.putInt("tab",tab);b.putBoolean("course_picker",coursePicker!=null&&coursePicker.isShowing());b.putInt("selected_course",selectedCourse);super.onSaveInstanceState(b);}
- private void render(){device=null;LinearLayout root=Ui.root(this);if(tab==0)home(root);else if(tab==1)ProgramsActivity.populate(this,root);else HistoryActivity.populate(this,root,false);Ui.screen(this,root,Ui.nav(this,tab,n->{tab=n;render();}));}
- private void home(LinearLayout root){
-  LinearLayout header=Ui.row(this);LinearLayout text=Ui.col(this);text.addView(Ui.eyebrow(this,"SPINFIT  /  RIDE YOUR RHYTHM"));Ui.gap(this,text,8);text.addView(Ui.title(this,"今天，也向前一点。"));Ui.weight(header,text);header.addView(Ui.iconButton(this,"settings","训练设置",()->startActivity(new Intent(this,SettingsActivity.class))),new LinearLayout.LayoutParams(Ui.dp(this,48),Ui.dp(this,48)));Ui.add(this,root,header,18);
-  LinearLayout dc=Ui.row(this);Ui.touch(dc,Ui.CARD,18);int pad=Ui.dp(this,16);dc.setPadding(pad,pad,pad,pad);dc.addView(new Visuals.Icon(this,"bluetooth",Ui.ACCENT),new LinearLayout.LayoutParams(Ui.dp(this,26),Ui.dp(this,26)));LinearLayout dt=Ui.col(this);dt.setPadding(Ui.dp(this,14),0,Ui.dp(this,8),0);device=Ui.tv(this,"连接你的单车",15,Ui.TEXT,true);deviceSub=Ui.sub(this,"连接后，即可同步骑行数据");dt.addView(device);Ui.gap(this,dt,5);dt.addView(deviceSub);Ui.weight(dc,dt);dc.addView(new Visuals.Icon(this,"arrow",Ui.DIM),new LinearLayout.LayoutParams(Ui.dp(this,22),Ui.dp(this,22)));dc.setOnClickListener(v->startActivity(new Intent(this,ScanActivity.class)));Ui.add(this,root,dc,20);updateDevice();
-  android.widget.FrameLayout hero=new android.widget.FrameLayout(this);Ui.surface(hero,Ui.ACCENT,26);hero.setClipToOutline(true);hero.addView(new Visuals.Hero(this),new android.widget.FrameLayout.LayoutParams(-1,-1));LinearLayout ht=Ui.col(this);ht.setPadding(Ui.dp(this,24),Ui.dp(this,24),Ui.dp(this,24),Ui.dp(this,24));ht.addView(Ui.tv(this,"MAKE EVERY RIDE COUNT",10,Ui.INK,true));Ui.gap(this,ht,15);ht.addView(Ui.number(this,"跟着节奏\n自在开骑",31,Ui.INK));Ui.gap(this,ht,12);ht.addView(Ui.tv(this,"无需赶路，只需向前。",13,Ui.INK,false));Ui.gap(this,ht,20);Button free=Ui.button(this,session.active()?"继续我的训练  →":"开始骑行  →",Ui.INK,Ui.TEXT);free.setOnClickListener(v->{if(session.active())startActivity(new Intent(this,RideActivity.class));else chooseCourse(false);});ht.addView(free,new LinearLayout.LayoutParams(Ui.dp(this,158),-2));hero.addView(ht);Ui.add(this,root,hero,0);
-  root.addView(Ui.section(this,"本周积累","查看记录",()->{tab=2;render();}));
-  List<WorkoutStore.Ride> rides=session.store().list(false);Calendar cal=Calendar.getInstance();cal.setFirstDayOfWeek(Calendar.MONDAY);cal.set(Calendar.DAY_OF_WEEK,Calendar.MONDAY);cal.set(Calendar.HOUR_OF_DAY,0);cal.set(Calendar.MINUTE,0);cal.set(Calendar.SECOND,0);cal.set(Calendar.MILLISECOND,0);long monday=cal.getTimeInMillis();int secs=0,count=0;float distance=0;boolean has=false;for(WorkoutStore.Ride r:rides)if(r.started>=monday){secs+=r.seconds;count++;if(r.distance>=0){distance+=r.distance;has=true;}}
-  LinearLayout stats=Ui.row(this);Ui.weight(stats,Ui.metric(this,"骑行时长",""+(secs/60),"分钟"));Ui.weight(stats,Ui.metric(this,"训练次数",""+count,"次"));Ui.weight(stats,Ui.metric(this,"累计里程",has?Ui.val(distance,1):"—","km"));root.addView(stats);Ui.gap(this,root,8);root.addView(Ui.sub(this,"只统计真实骑行，演示训练单独保存"));
-  root.addView(Ui.section(this,"为你精选","全部计划",()->{tab=1;render();}));ProgramsActivity.programCard(this,root,ProgramLibrary.byId("endurance"));
-  LinearLayout note=Ui.card(this);note.addView(Ui.tv(this,"先建立习惯，再增加强度。",16,Ui.TEXT,true));Ui.gap(this,note,8);note.addView(Ui.sub(this,"从每周 3 次轻松骑行开始，给恢复留出时间。"));root.addView(note);
- }
- private void chooseCourse(boolean restoring){
-  if(session.active()){startActivity(new Intent(this,RideActivity.class));return;}
-  List<TrainingProgram> courses=ProgramLibrary.all();
-  if(!restoring||selectedCourse<0||selectedCourse>=courses.size())selectedCourse=0;
-  coursePicker=new CoursePicker(this,courses,selectedCourse,index->selectedCourse=index,index->ProgramDetailActivity.open(this,courses.get(index).id));
-  coursePicker.setOnDismissListener(dialog->{if(coursePicker==dialog)coursePicker=null;});coursePicker.show();
- }
- private void updateDevice(){if(device==null)return;if(session.active()){device.setText(session.engine().isPaused()?"训练已暂停":"训练正在进行");deviceSub.setText("返回骑行页面可继续操作");}else{device.setText(session.isConnected()?session.deviceName():"连接你的单车");deviceSub.setText(session.isConnected()?(session.isDemo()?"演示模式 · 模拟数据":"已连接 · "+(session.fresh()?"数据正在同步":"等待踩踏唤醒")):"连接后，即可同步骑行数据");}}
- @Override public void onState(int s,String m){if(s<0)return;runOnUiThread(this::updateDevice);}
- @Override protected void onDestroy(){session.removeStateListener(this);h.removeCallbacksAndMessages(null);if(coursePicker!=null)coursePicker.dismiss();super.onDestroy();}
+
+import android.app.Activity;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import com.spinfit.bike.app.BikeSession;
+import com.spinfit.bike.app.WorkoutStore;
+import com.spinfit.bike.core.Metrics;
+import com.spinfit.bike.core.ProgramLibrary;
+import com.spinfit.bike.core.TrainingProgram;
+import java.util.Calendar;
+import java.util.List;
+
+public final class MainActivity extends Activity implements BikeSession.StateListener {
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable refresh = new Runnable() {
+        @Override public void run() {
+            updateHome();
+            handler.postDelayed(this, 1000);
+        }
+    };
+
+    private BikeSession session;
+    private CoursePicker coursePicker;
+    private int selectedCourse, tab, courseFilter;
+    private boolean restorePicker, homeActive, playedHomeIntro;
+    private Visuals.Hero flywheel;
+    private TextView device, deviceSub, rideContext;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        session = BikeSession.get();
+        session.init(this);
+        session.addStateListener(this);
+        tab = getIntent().getIntExtra("tab", 0);
+        if (state != null) {
+            tab = state.getInt("tab");
+            selectedCourse = state.getInt("selected_course");
+            courseFilter = state.getInt("course_filter");
+            restorePicker = state.getBoolean("course_picker");
+            playedHomeIntro = state.getBoolean("played_home_intro");
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        tab = intent.getIntExtra("tab", 0);
+        render();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        render();
+        handler.post(refresh);
+        if (restorePicker) {
+            restorePicker = false;
+            chooseCourse(true);
+        }
+    }
+
+    @Override protected void onPause() {
+        handler.removeCallbacks(refresh);
+        super.onPause();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putInt("tab", tab);
+        state.putInt("selected_course", selectedCourse);
+        state.putInt("course_filter", courseFilter);
+        state.putBoolean("played_home_intro", playedHomeIntro);
+        state.putBoolean("course_picker", coursePicker != null && coursePicker.isShowing());
+        super.onSaveInstanceState(state);
+    }
+
+    private void render() { render(false); }
+
+    private void render(boolean tabChanged) {
+        device = null;
+        flywheel = null;
+        rideContext = null;
+        LinearLayout root = Ui.root(this);
+        if (tab == 0) home(root);
+        else if (tab == 1) ProgramsActivity.populate(this, root, courseFilter, n -> courseFilter = n);
+        else HistoryActivity.populate(this, root);
+        Ui.screen(this, root, Ui.nav(this, tab, tabChanged, this::showTab));
+        if (tabChanged) Ui.reveal(root, 7, 240);
+        if (flywheel != null && (!playedHomeIntro || tabChanged)) {
+            playedHomeIntro = true;
+            Visuals.Hero wheel = flywheel;
+            wheel.post(wheel::spin);
+        }
+    }
+
+    private void showTab(int value) {
+        if (tab == value) return;
+        tab = value;
+        render(true);
+    }
+
+    private void home(LinearLayout root) {
+        LinearLayout header = Ui.row(this);
+        TextView title = Ui.title(this, "SpinFit");
+        Ui.weight(header, title);
+        header.addView(Ui.iconButton(this, "settings", "训练设置",
+                        () -> startActivity(new Intent(this, SettingsActivity.class))),
+                new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
+        Ui.add(this, root, header, 16);
+
+        if (Ui.wide(this)) {
+            LinearLayout columns = Ui.row(this);
+            columns.setGravity(Gravity.TOP);
+            Ui.weight(columns, hero());
+            LinearLayout sidebar = Ui.col(this);
+            sidebar.addView(deviceCard());
+            sidebar.addView(weekStats());
+            LinearLayout.LayoutParams side = new LinearLayout.LayoutParams(0, -2, 1);
+            side.leftMargin = Ui.dp(this, 16);
+            columns.addView(sidebar, side);
+            root.addView(columns);
+        } else {
+            Ui.add(this, root, hero(), 14);
+            root.addView(deviceCard());
+        }
+        root.addView(Ui.section(this, "日常骑行", "全部课程", () -> showTab(1)));
+        ProgramsActivity.programCard(this, root, ProgramLibrary.byId("endurance"));
+        if (!Ui.wide(this)) root.addView(weekStats());
+        updateHome();
+    }
+
+    private FrameLayout hero() {
+        homeActive = session.active();
+        FrameLayout hero = new FrameLayout(this);
+        Ui.surface(hero, Ui.HERO, 30);
+        hero.setClipToOutline(true);
+        Visuals.Hero wheel = new Visuals.Hero(this);
+        flywheel = wheel;
+        hero.addView(wheel, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout content = Ui.col(this);
+        int pad = Ui.dp(this, 22);
+        content.setPadding(pad, pad, Ui.dp(this, 12), pad);
+        content.addView(Ui.pill(this, session.active() ? "训练进行中" : "动感单车", Ui.VIOLET));
+        Ui.gap(this, content, 14);
+        TextView heading = Ui.tv(this, session.active() ? session.program().name : "开始骑行", 34, Ui.TEXT, true);
+        content.addView(heading);
+        Ui.gap(this, content, 8);
+        rideContext = Ui.tv(this, "自由骑行或跟课训练", 14, Ui.DIM, false);
+        content.addView(rideContext);
+        Ui.gap(this, content, 22);
+        Button start = Ui.primary(this, session.active() ? "继续训练" : "选择课程");
+        start.setOnClickListener(v -> {
+            if (session.active()) startActivity(new Intent(this, RideActivity.class));
+            else {
+                wheel.spin();
+                chooseCourse(false);
+            }
+        });
+        content.addView(start, new LinearLayout.LayoutParams(-2, -2));
+        hero.addView(content, new FrameLayout.LayoutParams(-1, -2));
+        return hero;
+    }
+
+    private LinearLayout deviceCard() {
+        LinearLayout card = Ui.row(this);
+        Ui.touch(card, Ui.CARD, 22);
+        int pad = Ui.dp(this, 14);
+        card.setPadding(pad, pad, pad, pad);
+        Visuals.Icon icon = new Visuals.Icon(this, "bluetooth", Ui.BLUE);
+        Ui.surface(icon, Ui.CARD2, 16);
+        card.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
+        LinearLayout labels = Ui.col(this);
+        labels.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 8), 0);
+        device = Ui.tv(this, "", 15, Ui.TEXT, true);
+        deviceSub = Ui.tv(this, "", 13, Ui.DIM, false);
+        labels.addView(device);
+        Ui.gap(this, labels, 4);
+        labels.addView(deviceSub);
+        Ui.weight(card, labels);
+        card.addView(new Visuals.Icon(this, "arrow", Ui.DIM),
+                new LinearLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24)));
+        card.setOnClickListener(v -> startActivity(new Intent(this, ScanActivity.class)));
+        return card;
+    }
+
+    private LinearLayout weekStats() {
+        LinearLayout group = Ui.col(this);
+        group.addView(Ui.section(this, "本周骑行", "查看记录", () -> showTab(2)));
+        Calendar start = Calendar.getInstance();
+        int daysSinceMonday = (start.get(Calendar.DAY_OF_WEEK) + 5) % 7;
+        start.add(Calendar.DAY_OF_YEAR, -daysSinceMonday);
+        start.set(Calendar.HOUR_OF_DAY, 0);
+        start.set(Calendar.MINUTE, 0);
+        start.set(Calendar.SECOND, 0);
+        start.set(Calendar.MILLISECOND, 0);
+        long monday = start.getTimeInMillis();
+        int seconds = 0, count = 0;
+        float distance = 0;
+        boolean hasDistance = false;
+        for (WorkoutStore.Ride ride : session.store().list(false)) {
+            if (ride.started < monday) continue;
+            seconds += ride.seconds;
+            count++;
+            if (ride.distance >= 0) {
+                distance += ride.distance;
+                hasDistance = true;
+            }
+        }
+        LinearLayout stats = Ui.row(this);
+        Ui.weight(stats, Ui.metric(this, "时长 / 分钟", String.valueOf(seconds / 60), ""));
+        Ui.weight(stats, Ui.metric(this, "次数", String.valueOf(count), ""));
+        Ui.weight(stats, Ui.metric(this, "里程 / km", hasDistance ? Ui.val(distance, 1) : "—", ""));
+        group.addView(stats);
+        return group;
+    }
+
+    private void chooseCourse(boolean restoring) {
+        if (session.active()) {
+            startActivity(new Intent(this, RideActivity.class));
+            return;
+        }
+        List<TrainingProgram> courses = ProgramLibrary.all();
+        if (!restoring || selectedCourse < 0 || selectedCourse >= courses.size()) selectedCourse = 0;
+        coursePicker = new CoursePicker(this, courses, selectedCourse, index -> selectedCourse = index,
+                index -> ProgramDetailActivity.open(this, courses.get(index).id));
+        coursePicker.setOnDismissListener(dialog -> {
+            if (coursePicker == dialog) coursePicker = null;
+        });
+        coursePicker.show();
+    }
+
+    private void updateHome() {
+        if (device == null) return;
+        if (session.active() != homeActive) {
+            render();
+            return;
+        }
+        update(device, session.isConnected() ? session.deviceName() : "连接单车");
+        update(deviceSub, !session.isConnected() ? "打开单车蓝牙后搜索连接"
+                : session.fresh() ? "数据同步中" : "等待踩踏唤醒");
+        if (session.active() && rideContext != null) {
+            Metrics metrics = session.engine().snapshot();
+            String phase = session.program().freeRide ? "自由骑行" : "第 " + (metrics.stageIndex + 1)
+                    + " / " + metrics.stageCount + " 段 · " + metrics.stageName;
+            update(rideContext, phase + (metrics.paused ? " · 已暂停" : ""));
+        }
+    }
+
+    private static void update(TextView view, String value) {
+        if (!value.contentEquals(view.getText())) view.setText(value);
+    }
+
+    @Override public void onState(int state, String message) {
+        if (state >= 0) runOnUiThread(this::updateHome);
+    }
+
+    @Override protected void onDestroy() {
+        session.removeStateListener(this);
+        handler.removeCallbacksAndMessages(null);
+        if (coursePicker != null) coursePicker.dismiss();
+        super.onDestroy();
+    }
 }

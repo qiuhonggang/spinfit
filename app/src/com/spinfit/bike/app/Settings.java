@@ -27,9 +27,6 @@ public final class Settings {
     public int bikeType(){return p.getInt("bike_type",1);}
     public void rememberBike(String address,String name,int type){p.edit().putString("bike_address",address).putString("bike_name",name).putInt("bike_type",type).apply();}
 
-    public String heartAddress(){return p.getString("heart_address", "");}
-    public String heartName(){return p.getString("heart_name", "心率设备");}
-    public void rememberHeart(String address,String name){p.edit().putString("heart_address",address).putString("heart_name",name).apply();}
     public void setFtpW(int v)          { p.edit().putInt("ftp", clamp(v, 50, 500)).apply(); }
     public void setMaxHr(int v)         { p.edit().putInt("maxhr", clamp(v, 120, 230)).apply(); }
     public void setWeightKg(float v)    { p.edit().putFloat("weight", clampF(v, 30f, 200f)).apply(); }

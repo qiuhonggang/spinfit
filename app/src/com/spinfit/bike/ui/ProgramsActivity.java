@@ -1,18 +1,121 @@
 package com.spinfit.bike.ui;
-import android.app.*;
-import android.content.*;
+
+import android.app.Activity;
 import android.os.Bundle;
-import android.view.*;
-import android.widget.*;
-import com.spinfit.bike.app.*;
-import com.spinfit.bike.core.*;
-public final class ProgramsActivity extends Activity{
- @Override protected void onCreate(Bundle b){super.onCreate(b);BikeSession.get().init(this);LinearLayout r=Ui.root(this);populate(this,r);Ui.screen(this,r,Ui.nav(this,1,n->Ui.goTab(this,n)));}
- public static void populate(Activity a,LinearLayout root){
-  root.addView(Ui.title(a,"找到你的骑行节奏"));root.addView(Ui.sub(a,ProgramLibrary.all().size()+" 套训练 · 有氧、恢复与 HIIT"));Ui.gap(a,root,24);
-  LinearLayout guide=Ui.card(a);Ui.surface(guide,0xFF293824,22);guide.addView(Ui.pill(a,"4 周入门路线",Ui.ACCENT));Ui.gap(a,guide,14);guide.addView(Ui.number(a,"把骑行，变成日常。",23,Ui.TEXT));Ui.gap(a,guide,8);guide.addView(Ui.sub(a,"每周 3 次，由 20 分钟逐步增加时长"));Ui.gap(a,guide,14);Button more=Ui.button(a,"查看四周安排  →",Ui.CARD2,Ui.TEXT);more.setOnClickListener(v->a.startActivity(new Intent(a,GuideActivity.class)));guide.addView(more);root.addView(guide);Ui.gap(a,root,24);
-  LinearLayout filters=Ui.row(a);LinearLayout list=Ui.col(a);String[] names={"全部","基础","进阶"};Button[] btn=new Button[3];for(int i=0;i<3;i++){final int n=i;btn[i]=Ui.button(a,names[i],i==0?Ui.ACCENT:Ui.CARD,i==0?Ui.INK:Ui.DIM);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);if(i>0)p.leftMargin=Ui.dp(a,8);filters.addView(btn[i],p);btn[i].setOnClickListener(v->{for(int j=0;j<3;j++){Ui.touch(btn[j],j==n?Ui.ACCENT:Ui.CARD,16);btn[j].setTextColor(j==n?Ui.INK:Ui.DIM);btn[j].setSelected(j==n);}fill(a,list,n);});}root.addView(filters);Ui.gap(a,root,18);root.addView(list);fill(a,list,0);
- }
- private static void fill(Activity a,LinearLayout l,int filter){l.removeAllViews();for(TrainingProgram p:ProgramLibrary.all())if(filter==0||filter==1&&!ProgramLibrary.advanced(p)||filter==2&&ProgramLibrary.advanced(p))programCard(a,l,p);}
- public static void programCard(Activity a,LinearLayout parent,TrainingProgram p){LinearLayout c=Ui.card(a);LinearLayout top=Ui.row(a);top.addView(Ui.pill(a,ProgramLibrary.level(p),ProgramLibrary.advanced(p)?Ui.WARN:Ui.ACCENT));TextView time=Ui.tv(a,p.freeRide?"不限时":p.totalSeconds()/60+" MIN",12,Ui.DIM,true);time.setGravity(Gravity.RIGHT);Ui.weight(top,time);c.addView(top);Ui.gap(a,c,16);c.addView(Ui.number(a,p.name,23,Ui.TEXT));Ui.gap(a,c,7);c.addView(Ui.sub(a,p.subtitle));Ui.gap(a,c,18);Visuals.Profile profile=new Visuals.Profile(a,p);c.addView(profile,new LinearLayout.LayoutParams(-1,Ui.dp(a,44)));Ui.gap(a,c,14);LinearLayout foot=Ui.row(a);Ui.weight(foot,Ui.tv(a,ProgramLibrary.effort(p)+"  /  "+(p.freeRide?"手动掌控":"跟随分段目标"),12,Ui.DIM,false));foot.addView(new Visuals.Icon(a,"arrow",Ui.ACCENT),new LinearLayout.LayoutParams(Ui.dp(a,24),Ui.dp(a,24)));c.addView(foot);Ui.touch(c,Ui.CARD,22);c.setContentDescription(p.name+"，"+p.subtitle+"，查看计划");c.setOnClickListener(v->ProgramDetailActivity.open(a,p.id));Ui.add(a,parent,c,14);}
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import com.spinfit.bike.app.BikeSession;
+import com.spinfit.bike.core.ProgramLibrary;
+import com.spinfit.bike.core.TrainingProgram;
+import java.util.function.IntConsumer;
+
+public final class ProgramsActivity extends Activity {
+    private static final TrainingProgram.Category[] GROUPS = TrainingProgram.Category.values();
+    private static final String[] FILTERS = {"全部", "恢复入门", "有氧耐力", "节奏间歇"};
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        BikeSession.get().init(this);
+        LinearLayout root = Ui.root(this);
+        populate(this, root, 0, n -> {});
+        Ui.screen(this, root, Ui.nav(this, 1, n -> Ui.goTab(this, n)));
+    }
+
+    public static void populate(Activity activity, LinearLayout root, int filter, IntConsumer onFilter) {
+        root.addView(Ui.title(activity, "骑行课程"));
+        root.addView(Ui.sub(activity, "自由骑行与 " + (ProgramLibrary.all().size() - 1) + " 节分段课"));
+        Ui.gap(activity, root, 18);
+
+        LinearLayout controls = Ui.col(activity);
+        LinearLayout row = Ui.row(activity);
+        LinearLayout list = Ui.col(activity);
+        Button[] buttons = new Button[FILTERS.length];
+        boolean wrap = activity.getResources().getConfiguration().fontScale > 1.25f
+                || activity.getResources().getConfiguration().screenWidthDp < 360;
+        for (int index = 0; index < FILTERS.length; index++) {
+            if (wrap && index == 2) {
+                Ui.add(activity, controls, row, 8);
+                row = Ui.row(activity);
+            }
+            final int choice = index;
+            Button button = Ui.button(activity, FILTERS[index], Ui.CARD, Ui.DIM);
+            button.setTextSize(13);
+            button.setPadding(Ui.dp(activity, 4), Ui.dp(activity, 8), Ui.dp(activity, 4), Ui.dp(activity, 8));
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, -1, 1);
+            if (row.getChildCount() > 0) placement.leftMargin = Ui.dp(activity, 8);
+            row.addView(button, placement);
+            buttons[index] = button;
+            button.setOnClickListener(v -> {
+                if (v.isSelected()) return;
+                onFilter.accept(choice);
+                select(activity, buttons, list, choice);
+                Ui.reveal(list, 8, 220);
+            });
+        }
+        controls.addView(row);
+        root.addView(controls);
+        root.addView(list);
+        select(activity, buttons, list, filter);
+    }
+
+    private static void select(Activity activity, Button[] buttons, LinearLayout list, int filter) {
+        for (int i = 0; i < buttons.length; i++) {
+            buttons[i].setSelected(i == filter);
+            Ui.touch(buttons[i], i == filter ? Ui.VIOLET : Ui.CARD, 24);
+            buttons[i].setTextColor(i == filter ? Ui.INK : Ui.TEXT);
+        }
+        list.removeAllViews();
+        for (TrainingProgram.Category group : GROUPS) {
+            if (filter != 0 && GROUPS[filter] != group) continue;
+            if (group != TrainingProgram.Category.FREE) list.addView(Ui.section(activity, group.label, null, null));
+            else Ui.gap(activity, list, 16);
+            for (TrainingProgram program : ProgramLibrary.all()) {
+                if (program.category == group) programCard(activity, list, program);
+            }
+        }
+    }
+
+    static void programCard(Activity activity, LinearLayout parent, TrainingProgram program) {
+        LinearLayout card = Ui.card(activity);
+        card.setTag(program.id);
+        int accent = accent(program.category);
+        LinearLayout header = Ui.row(activity);
+        TextView name = Ui.tv(activity, program.name, 21, Ui.TEXT, true);
+        name.setPadding(0, 0, Ui.dp(activity, 8), 0);
+        Ui.weight(header, name);
+        header.addView(Ui.pill(activity, program.freeRide ? "不限时" : program.totalSeconds() / 60 + " 分钟", accent));
+        card.addView(header);
+        Ui.gap(activity, card, 8);
+        card.addView(Ui.sub(activity, program.subtitle));
+        if (!program.freeRide) {
+            Ui.gap(activity, card, 12);
+            card.addView(new Visuals.Profile(activity, program), new LinearLayout.LayoutParams(-1, Ui.dp(activity, 31)));
+        }
+        Ui.gap(activity, card, 8);
+        LinearLayout footer = Ui.row(activity);
+        TextView status = Ui.tv(activity, program.freeRide ? "手动调阻" :
+                ProgramLibrary.effort(program) + " · " + program.segments.length + " 段", 13, accent, true);
+        Ui.weight(footer, status);
+        footer.addView(new Visuals.Icon(activity, "arrow", accent),
+                new LinearLayout.LayoutParams(Ui.dp(activity, 24), Ui.dp(activity, 24)));
+        card.addView(footer);
+        Ui.touch(card, Ui.CARD, 22);
+        card.setContentDescription(program.name + "，" + (program.freeRide ? "不限时" :
+                program.totalSeconds() / 60 + "分钟，" + program.segments.length + "段")
+                + "，" + program.subtitle + "，查看课程");
+        card.setOnClickListener(v -> ProgramDetailActivity.open(activity, program.id));
+        Ui.add(activity, parent, card, 12);
+    }
+
+    static int accent(TrainingProgram.Category category) {
+        switch (category) {
+            case EASY: return Ui.BLUE;
+            case ENDURANCE: return Ui.VIOLET;
+            case INTENSITY: return Ui.PINK;
+            default: return Ui.ACCENT;
+        }
+    }
 }

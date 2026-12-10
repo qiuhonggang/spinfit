@@ -51,8 +51,8 @@ fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
     --v1-signing-enabled true --v2-signing-enabled true \
     --out "$OUT/SpinFit.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify --verbose "$OUT/SpinFit.apk" | head -8
+"$BT/apksigner" verify --verbose "$OUT/SpinFit.apk" | sed -n '1,8p'
 
 echo "=== 完成 ==="
 ls -lh "$OUT/SpinFit.apk"
-"$BT/aapt2" dump badging "$OUT/SpinFit.apk" | head -6
+"$BT/aapt2" dump badging "$OUT/SpinFit.apk" | sed -n '1,6p'

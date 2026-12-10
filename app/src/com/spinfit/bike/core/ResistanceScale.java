@@ -1,31 +1,60 @@
 package com.spinfit.bike.core;
 
-/** Device resistance units throughout; encoding follows the verified device profile. */
+import java.util.Locale;
+
+/** Maps course percentages to the bike's supported levels, using FTMS tenths. */
 public final class ResistanceScale {
-    private ResistanceScale() {}
-    public static float target(float level,float min,float max,float step) {
-        if(!Float.isFinite(min)||!Float.isFinite(max)||max<min){min=0;max=100;}
-        if(!Float.isFinite(level))level=min;
-        float value=Math.max(min,Math.min(max,level));
-        if(Float.isFinite(step)&&step>0)value=min+Math.round((value-min)/step)*step;
-        return Math.max(min,Math.min(max,value));
-    }
-    /** Use telemetry after a knob change; retain pending intent across quick repeated taps. */
-    public static int step(int actual,int currentTarget,int delta,int min,int max,boolean commandPending){
-        int base=!commandPending&&actual>=0?actual:currentTarget;
-        return Math.max(min,Math.min(max,base+delta));
-    }
-    public static byte[] commandForDevice(String name,float level,float min,float max,float step){
-        String n=name==null?"":name.toUpperCase(java.util.Locale.ROOT);
-        // YS_M2M_08482 verified on hardware: 04 + UINT8 whole level, despite a 6-byte range.
-        if(n.startsWith("YS_M2M_")||n.equals("YS_M2M")){
-            int value=Math.round(target(level,min,max,step));
-            return new byte[]{4,(byte)Math.max(0,Math.min(100,value))};
+    public static final ResistanceScale DEFAULT = new ResistanceScale(0, 100, 1);
+
+    private final int minimum, maximum, increment;
+
+    public ResistanceScale(float min, float max, float step) {
+        if (!Float.isFinite(min) || !Float.isFinite(max) || max < min) {
+            min = 0;
+            max = 100;
         }
-        return command(level,min,max,step);
+        minimum = Math.round(min * 10);
+        maximum = Math.round(max * 10);
+        increment = Float.isFinite(step) && step > 0 ? Math.max(1, Math.round(step * 10)) : 10;
     }
-    public static byte[] command(float level,float min,float max,float step) {
-        int tenths=Math.round(target(level,min,max,step)*10);
-        return new byte[]{4,(byte)tenths,(byte)(tenths>>8)};
+
+    public float minimum() { return minimum / 10f; }
+    public float maximum() { return maximum / 10f; }
+
+    public float fromPercent(float percent) {
+        double fraction = Float.isFinite(percent) ? Math.max(0, Math.min(100, percent)) / 100.0 : 0;
+        return snapTenths(minimum + (maximum - minimum) * fraction);
+    }
+
+    public float snap(float level) {
+        return snapTenths(Float.isFinite(level) ? (double) level * 10 : minimum);
+    }
+
+    public float adjust(float level, int steps) {
+        return snapTenths(Math.round(snap(level) * 10) + (double) steps * increment);
+    }
+
+    private float snapTenths(double value) {
+        double bounded = Math.max(minimum, Math.min(maximum, value));
+        long stepIndex = Math.round((bounded - minimum) / increment);
+        return (minimum + Math.min(stepIndex, (maximum - minimum) / increment) * increment) / 10f;
+    }
+
+    public static String format(float level) {
+        return level == (int) level ? Integer.toString((int) level) : Float.toString(level);
+    }
+
+    public static boolean usesWholeLevelCommand(String name) {
+        String upper = name == null ? "" : name.toUpperCase(Locale.ROOT);
+        return upper.startsWith("YS_M2M_") || upper.equals("YS_M2M");
+    }
+
+    public static byte[] encode(String name, float target) {
+        // The verified YS_M2M profile takes one whole-level byte.
+        if (usesWholeLevelCommand(name)) {
+            return new byte[]{4, (byte) Math.max(0, Math.min(100, Math.round(target)))};
+        }
+        int tenths = Math.round(target * 10);
+        return new byte[]{4, (byte) tenths, (byte) (tenths >> 8)};
     }
 }

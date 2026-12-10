@@ -1,12 +1,72 @@
 package com.spinfit.bike.ui;
-import android.app.*;import android.content.*;import android.os.Bundle;import android.text.InputType;import android.view.*;import android.widget.*;import com.spinfit.bike.app.*;
-public final class SettingsActivity extends Activity{
- private Settings s;private EditText ftp,rmax,scale;
- @Override protected void onCreate(Bundle b){super.onCreate(b);BikeSession.get().init(this);s=new Settings(this);LinearLayout root=Ui.root(this);root.addView(Ui.topBar(this,"训练设置",this::finish));root.addView(Ui.eyebrow(this,"YOUR PERSONAL BASELINE"));root.addView(Ui.title(this,"适合自己，才是好训练。"));root.addView(Ui.sub(this,"训练参数只影响之后开始的课程。进行中的骑行可在训练页调整阻力。"));Ui.gap(this,root,24);
-  LinearLayout c=Ui.card(this);ftp=field(c,"FTP 功能阈值功率","仅用于换算参考功率目标 · 未知时先按体感骑行",s.ftpW(),50,500,"W");rmax=field(c,"演示阻力上限","仅用于演示；真实单车自动使用设备刻度，YESOUL 默认 0–100",s.resistanceMax(),8,100,"档");Ui.gap(this,c,16);c.addView(Ui.sub(this,"阻力由课程计划决定：分段课程默认自动调节，固定课程开始时设定，自由骑行手动。训练中可随时接管。"));Ui.add(this,root,c,20);
-  LinearLayout d=Ui.card(this);d.addView(Ui.tv(this,"演示模式",17,Ui.TEXT,true));Ui.gap(this,d,6);scale=field(d,"演示时间倍率","仅影响模拟训练，真实骑行始终按正常时间记录",Math.round(s.timeScale()),1,60,"倍");Ui.add(this,root,d,20);
-  Button save=Ui.primary(this,"保存设置");save.setOnClickListener(v->{Integer f=number(ftp,50,500),r=number(rmax,8,100),x=number(scale,1,60);if(f==null||r==null||x==null)return;s.setFtpW(f);s.setResistanceMax(r);s.setTimeScale(x);Toast.makeText(this,"设置已保存",Toast.LENGTH_SHORT).show();finish();});root.addView(save);Ui.gap(this,root,20);root.addView(Ui.sub(this,"训练记录仅保存在本机。正常关闭或更新应用会保留记录，卸载应用会删除本地记录。"));Ui.screen(this,root,null);
- }
- private EditText field(LinearLayout parent,String label,String hint,int value,int min,int max,String unit){Ui.gap(this,parent,16);parent.addView(Ui.tv(this,label,15,Ui.TEXT,true));Ui.gap(this,parent,8);parent.addView(Ui.sub(this,hint));Ui.gap(this,parent,10);LinearLayout row=Ui.row(this);EditText edit=new EditText(this);edit.setText(""+value);edit.setTextSize(22);edit.setTextColor(Ui.TEXT);edit.setSingleLine(true);edit.setSelectAllOnFocus(true);edit.setInputType(InputType.TYPE_CLASS_NUMBER);edit.setContentDescription(label+"，范围 "+min+" 到 "+max);edit.setPadding(Ui.dp(this,14),Ui.dp(this,12),Ui.dp(this,14),Ui.dp(this,12));Ui.surface(edit,Ui.BG,12);Ui.weight(row,edit);TextView u=Ui.sub(this,"  "+unit);row.addView(u);parent.addView(row);return edit;}
- private Integer number(EditText e,int min,int max){try{int n=Integer.parseInt(e.getText().toString());if(n>=min&&n<=max)return n;}catch(Exception x){}e.setError("请输入 "+min+"–"+max+" 之间的整数");e.requestFocus();return null;}
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.text.InputType;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.Toast;
+import com.spinfit.bike.app.Settings;
+
+public final class SettingsActivity extends Activity {
+    private static final int MIN_FTP = 50;
+    private static final int MAX_FTP = 500;
+    private EditText ftp;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        Settings settings = new Settings(this);
+        LinearLayout root = Ui.root(this);
+        root.addView(Ui.topBar(this, "训练设置", this::finish));
+        root.addView(Ui.title(this, "骑行参数"));
+        root.addView(Ui.sub(this, "训练参数只影响之后开始的课程。进行中的骑行可在训练页调整阻力。"));
+        Ui.gap(this, root, 24);
+
+        LinearLayout card = Ui.card(this);
+        card.addView(Ui.tv(this, "FTP 功能阈值功率", 16, Ui.TEXT, true));
+        Ui.gap(this, card, 8);
+        card.addView(Ui.sub(this, "用于换算课程的参考功率。未知时可按体感骑行。"));
+        Ui.gap(this, card, 12);
+        LinearLayout field = Ui.row(this);
+        ftp = new EditText(this);
+        ftp.setText(String.valueOf(settings.ftpW()));
+        ftp.setTextSize(22);
+        ftp.setTextColor(Ui.TEXT);
+        ftp.setInputType(InputType.TYPE_CLASS_NUMBER);
+        ftp.setSingleLine(true);
+        ftp.setSelectAllOnFocus(true);
+        ftp.setContentDescription("FTP 功能阈值功率，范围 50 到 500 瓦");
+        ftp.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        Ui.surface(ftp, Ui.BG, 12);
+        Ui.weight(field, ftp);
+        field.addView(Ui.sub(this, "  W"));
+        card.addView(field);
+        Ui.gap(this, card, 16);
+        card.addView(Ui.sub(this, "分段课程默认自动调阻，自由骑行由你调节。骑行中可随时手动接管。"));
+        Ui.add(this, root, card, 20);
+
+        Button save = Ui.primary(this, "保存设置");
+        save.setOnClickListener(v -> saveFtp(settings));
+        Ui.add(this, root, save, 20);
+        root.addView(Ui.sub(this, "训练记录仅保存在本机。正常关闭或更新应用会保留记录，卸载应用会删除本地记录。"));
+        Ui.screen(this, root, null);
+    }
+
+    private void saveFtp(Settings settings) {
+        int watts;
+        try {
+            watts = Integer.parseInt(ftp.getText().toString());
+        } catch (NumberFormatException error) {
+            watts = 0;
+        }
+        if (watts < MIN_FTP || watts > MAX_FTP) {
+            ftp.setError("请输入 50–500 之间的整数");
+            ftp.requestFocus();
+            return;
+        }
+        settings.setFtpW(watts);
+        Toast.makeText(this, "设置已保存", Toast.LENGTH_SHORT).show();
+        finish();
+    }
 }

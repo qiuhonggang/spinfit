@@ -2,6 +2,7 @@ package com.spinfit.bike.ble;
 
 import android.os.Handler;
 import android.os.Looper;
+import com.spinfit.bike.core.ResistanceScale;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +20,7 @@ public final class DemoBike implements BikeSource {
     private volatile boolean running;
     private volatile int state = STATE_IDLE;
     private int ftp = 180, hrMax = 190, rmax = 32;
+    private ResistanceScale resistanceScale = new ResistanceScale(0, rmax, 1);
     private volatile int resistance = 11;
     private volatile float targetPowerPct = 60f;
     private volatile int targetCadence = 85;
@@ -32,6 +34,7 @@ public final class DemoBike implements BikeSource {
     public void configure(int ftpW, int maxHr, int resistanceMax) {
         this.ftp = Math.max(50, ftpW); this.hrMax = Math.max(120, maxHr);
         this.rmax = Math.max(8, resistanceMax);
+        resistanceScale = new ResistanceScale(0, rmax, 1);
     }
 
     public void setTarget(float powerPctFtp, int cadenceRpm) {
@@ -66,7 +69,7 @@ public final class DemoBike implements BikeSource {
         h.postDelayed(() -> {
             running = true;
             fire(STATE_CONNECTED, "演示单车已连接（模拟数据，非真实单车）");
-            log("模拟数据源启动：功率/踏频/速度/心率/阻力/里程/卡路里（全部为模拟值）");
+            log("模拟数据源启动：功率/踏频/速度/阻力/里程/卡路里（全部为模拟值）");
             loop();
         }, 400);
     }
@@ -109,8 +112,10 @@ public final class DemoBike implements BikeSource {
         h.post(() -> { if (listener != null) listener.onData(f); });
     }
 
-    @Override public WriteResult writeResistance(int level, int resistanceMax) {
-        int lv = Math.max(0, Math.min(level, resistanceMax));
+    @Override public ResistanceScale resistanceScale() { return resistanceScale; }
+
+    @Override public WriteResult writeResistance(float level) {
+        int lv = Math.round(resistanceScale.snap(level));
         resistance = lv;
         lastWriteMessage = "演示单车：档位 " + lv + " 已作用于模拟功率模型";
         log(lastWriteMessage);
@@ -128,7 +133,7 @@ public final class DemoBike implements BikeSource {
     @Override public boolean stopWorkout()   { log("演示单车：停止训练（仅模拟）"); return true; }
     @Override public boolean supportsResistanceTarget() { return true; }
     @Override public boolean hasControl() { return true; }
-    @Override public int actualResistance() { return resistance; }
+    @Override public float actualResistance() { return resistance; }
     @Override public String diagnostics() {
         return "数据源：演示单车（全部为模拟值，不是真实单车）\n"
                 + "阻力：" + resistance + " 档（模拟即时生效）\n"

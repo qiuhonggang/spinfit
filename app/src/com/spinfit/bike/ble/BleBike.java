@@ -86,7 +86,7 @@ public final class BleBike implements BikeSource {
     private final Queue<UUID> probes = new ArrayDeque<>();
     private volatile boolean initialized;
     private boolean discovering,servicesHandled;
-    private int inFlightResistance=-1;
+    private float inFlightResistance=Float.NaN;
     private long resistanceObservedAt;
     private final ResistanceCommandState resistanceCommand=new ResistanceCommandState();
     private int waitingOpcode = -1;
@@ -95,23 +95,24 @@ public final class BleBike implements BikeSource {
             log("控制命令超时 op=" + waitingOpcode);
             lastWriteMessage = "单车控制响应超时，请重试";
             if(waitingOpcode==4)resistanceCommand.fail(inFlightResistance,"单车控制响应超时",true);
-            writingControl = false; waitingOpcode = -1; pendingControl.clear();
+            writingControl = false; waitingOpcode = -1;
+            flushPendingControl();
         }
     };
-    public String controlStatus(){return resistanceCommand.target()>=0?resistanceCommand.message(SystemClock.elapsedRealtime()):lastWriteMessage;}
+    public String controlStatus(){return resistanceCommand.hasTarget()?resistanceCommand.message(SystemClock.elapsedRealtime()):lastWriteMessage;}
     public boolean resistanceControlVerified(){return resistanceCommand.verified();}
-    public boolean resistanceNeedsRetry(int target){return resistanceCommand.shouldRetry(target,SystemClock.elapsedRealtime());}
+    public boolean resistanceNeedsRetry(float target){return resistanceCommand.shouldRetry(target,SystemClock.elapsedRealtime());}
     public boolean resistanceOverridden(){return resistanceCommand.overridden();}
     public void resetResistanceCommand(){resistanceCommand.clear();pendingControl.removeIf(p->p.length>0&&u8(p[0])==4);}
     public void cancelPendingResistance(){pendingControl.removeIf(p->p.length>0&&u8(p[0])==4);}
     /** Actual telemetry is already in the bike's units; never normalize to app settings. */
-    public int displayResistance(){return actualRes;}
-    public int resistanceMaximum(){return Math.max(1,(int)Math.floor(resistanceMaxSpec));}
-    public int resistanceMinimum(){return Math.max(0,(int)Math.ceil(resistanceMin));}
+    public float displayResistance(){return actualRes;}
+    @Override public ResistanceScale resistanceScale(){return resistanceScale;}
+    @Override public boolean resistanceScaleReady(){return resistanceScaleReady;}
     private void probeNext(){
         if(gatt==null)return;
         UUID u=probes.poll();
-        if(u==null){subscribeNext();return;}
+        if(u==null){resistanceScaleReady=true;subscribeNext();return;}
         BluetoothGattCharacteristic c=findChar(u);
         if(c==null||(c.getProperties()&BluetoothGattCharacteristic.PROPERTY_READ)==0){probeNext();return;}
         try{if(!gatt.readCharacteristic(c))h.post(this::probeNext);}catch(SecurityException e){h.post(this::probeNext);}
@@ -130,9 +131,10 @@ public final class BleBike implements BikeSource {
 
     /** FTMS 0x2ACC Target Setting Features（-1 = 未读到）。bit2 目标阻力, bit3 目标功率 */
     private long targetSettingFeatures = -1;
-    private float resistanceMin = 0, resistanceMaxSpec = 100, resistanceInc = 1;
-    /** 单车上报的实际阻力（0x2ADA 状态 0x07 或 0x2AD2 遥测），-1=未知 */
-    private volatile int actualRes = -1;
+    private volatile ResistanceScale resistanceScale = ResistanceScale.DEFAULT;
+    private volatile boolean resistanceScaleReady;
+    /** 实际阻力仅来自遥测。 */
+    private volatile float actualRes = Float.NaN;
     private volatile String lastWriteMessage = "尚未下发阻力指令";
     private volatile boolean lastWriteSent;
 
@@ -156,7 +158,7 @@ public final class BleBike implements BikeSource {
         return targetSettingFeatures >= 0 && (targetSettingFeatures & (1L << 3)) != 0;
     }
     @Override public boolean hasControl() { return controlGranted; }
-    @Override public int actualResistance() { return actualRes; }
+    @Override public float actualResistance() { return actualRes; }
     @Override public String diagnostics() {
         StringBuilder sb = new StringBuilder();
         sb.append("连接: ").append(state == STATE_CONNECTED ? "已连接" : "未连接");
@@ -165,7 +167,7 @@ public final class BleBike implements BikeSource {
         sb.append(" | 控制点订阅: ").append(controlPointSubscribed ? "✓" : "✗");
         sb.append("\n程序控阻: ").append(supportsResistanceTarget() ? "✓ 单车声明支持 0x04"
                 : targetSettingFeatures < 0 ? "? 未读到 0x2ACC（无法确认）" : "✗ 单车未声明（很可能只读）");
-        sb.append("\n单车实际阻力: ").append(actualRes >= 0 ? actualRes : "未知（单车未上报 0x2ADA/0x2AD2 阻力）");
+        sb.append("\n单车实际阻力: ").append(Float.isFinite(actualRes) ? ResistanceScale.format(actualRes) : "未知（单车未上报阻力遥测）");
         sb.append("\n控阻反馈: ").append(controlStatus());
         sb.append("\n实测字段: ").append(fieldsSummary());
         return sb.toString();
@@ -177,8 +179,7 @@ public final class BleBike implements BikeSource {
         if (now - powerMs    < STALE_MS && powerW    >= 0) s.append("功率 ");
         if (now - cadenceMs  < STALE_MS && cadenceRpm >= 0) s.append("踏频 ");
         if (now - speedMs    < STALE_MS && speedKph  >= 0) s.append("速度 ");
-        if (now - hrMs       < STALE_MS && hr        >= 0) s.append("心率 ");
-        if (now - resMs      < STALE_MS && res       >= 0) s.append("阻力 ");
+        if (now - resMs      < STALE_MS) s.append("阻力 ");
         if (now - distanceMs < STALE_MS) s.append("里程 ");
         if (now - caloriesMs < STALE_MS) s.append("卡路里 ");
         return s.length() == 0 ? "（暂无实测数据）" : s.toString().trim();
@@ -202,6 +203,7 @@ public final class BleBike implements BikeSource {
 
     @Override public void connect() {
         discovering=false;servicesHandled=false;resistanceObservedAt=0;resistanceCommand.clear();
+        resistanceScale=ResistanceScale.DEFAULT;resistanceScaleReady=false;actualRes=Float.NaN;resMs=0;
         BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
         if (bm == null) { fire(STATE_ERROR, "设备不支持蓝牙"); return; }
         adapter = bm.getAdapter();
@@ -315,14 +317,18 @@ public final class BleBike implements BikeSource {
             byte[] v = c.getValue();
             if (v == null) {h.post(BleBike.this::probeNext);return;}
             UUID u = c.getUuid();
-            if(u.equals(RES_RANGE)&&v.length==3){
-                resistanceMin=u8(v[0]);resistanceMaxSpec=u8(v[1]);resistanceInc=u8(v[2]);
-            } else if (u.equals(RES_RANGE) && v.length >= 6) {
-                resistanceMin = s16(v[0], v[1]) / 10f;
-                resistanceMaxSpec = s16(v[2], v[3]) / 10f;
-                resistanceInc = u16(v[4], v[5]) / 10f;
-                log(String.format(Locale.US, "单车阻力范围(2AD6): %.1f..%.1f 步进 %.1f",
-                        resistanceMin, resistanceMaxSpec, resistanceInc));
+            if (u.equals(RES_RANGE) && (v.length == 3 || v.length >= 6)) {
+                boolean legacy = v.length == 3;
+                float min = legacy ? u8(v[0]) : s16(v[0], v[1]) / 10f;
+                float max = legacy ? u8(v[1]) : s16(v[2], v[3]) / 10f;
+                float step = legacy ? u8(v[2]) : u16(v[4], v[5]) / 10f;
+                if (ResistanceScale.usesWholeLevelCommand(name)) {
+                    min = Math.max(0, (float) Math.ceil(min));
+                    max = Math.min(100, (float) Math.floor(max));
+                    step = Math.max(1, Math.round(step));
+                }
+                resistanceScale = new ResistanceScale(min, max, step);
+                log(String.format(Locale.US, "单车阻力范围(2AD6): %.1f..%.1f 步进 %.1f", min, max, step));
             } else if (u.equals(FM_FEATURE) && v.length >= 8) {
                 long feat = ((long) u8(v[0]) | ((long) u8(v[1]) << 8) | ((long) u8(v[2]) << 16)
                         | ((long) u8(v[3]) << 24)) & 0xFFFFFFFFL;
@@ -343,7 +349,8 @@ public final class BleBike implements BikeSource {
             if(c.getUuid().equals(FM_CONTROL)&&status!=0)h.post(()->{
                 if(waitingOpcode==4)resistanceCommand.fail(inFlightResistance,"阻力指令写入失败",true);
                 h.removeCallbacks(controlTimeout);writingControl=false;waitingOpcode=-1;
-                lastWriteMessage="阻力指令写入失败，连接恢复后请重试";pendingControl.clear();
+                lastWriteMessage="阻力指令写入失败，连接恢复后请重试";
+                flushPendingControl();
             });
         }
 
@@ -360,13 +367,18 @@ public final class BleBike implements BikeSource {
         int op=u8(v[1]),result=u8(v[2]);
         log("控制点回执 "+Arrays.toString(v));
         if(op!=waitingOpcode){log("忽略非当前命令回执 op="+op);return;}
-        int physicalTarget=inFlightResistance;
+        float physicalTarget=inFlightResistance;
         h.removeCallbacks(controlTimeout);writingControl=false;waitingOpcode=-1;
-        if(result==5){controlGranted=false;pendingControl.clear();}
+        if(result==5)controlGranted=false;
         String why=result==2?"单车不支持该操作":result==3?"单车拒绝参数":result==4?"单车操作失败":result==5?"控制权已失效":"单车返回错误 "+result;
         if(op==0&&result==1){controlGranted=true;log("已获得单车控制权");}
-        else if(op==4){resistanceCommand.response(physicalTarget,result==1,why);log(result==1?"阻力指令已接收，等待遥测确认目标 "+physicalTarget:why);}
+        else if(op==4){
+            if(result==5)resistanceCommand.fail(physicalTarget,why,true);
+            else resistanceCommand.response(physicalTarget,result==1,why);
+            log(result==1?"阻力指令已接收，等待遥测确认目标 "+ResistanceScale.format(physicalTarget):why);
+        }
         if(controlGranted)flushPendingControl();
+        else if(result==5&&op!=0&&!pendingControl.isEmpty())ensureControlLater();
     }
     private void handleMachineStatus(byte[] v){
         if(v==null||v.length==0)return;
@@ -479,9 +491,13 @@ public final class BleBike implements BikeSource {
         }
         if ((flags & 0x0020) != 0 && i + 2 <= v.length) {
             int r = s16(v[i], v[i + 1]);
-            // Yesoul legacy 变体：0.1 分辨率；标准：分辨率 1
-            res = Math.abs(r) > 200 ? Math.round(r / 10f) : r;
-            resMs = now; actualRes = (int) res; i += 2;
+            // Indoor Bike Data normally reports whole levels; some legacy devices use tenths.
+            ResistanceScale scale = resistanceScale;
+            float tenths = r / 10f;
+            boolean wholeOutsideRange = r < scale.minimum() || r > scale.maximum();
+            res = Math.abs(r) > 200 && wholeOutsideRange
+                    && tenths >= scale.minimum() && tenths <= scale.maximum() ? tenths : r;
+            resMs = now; actualRes = res; i += 2;
         }
         if ((flags & 0x0040) != 0 && i + 2 <= v.length) {
             powerW = s16(v[i], v[i + 1]); powerMs = now; i += 2;
@@ -550,7 +566,7 @@ public final class BleBike implements BikeSource {
 
     private void parseHr(byte[] v) {
         if (v.length >= 2) { hr = u8(v[1]); hrMs = System.currentTimeMillis(); }
-        emit("心率带 0x2A37");
+        emit("BLE 0x2A37");
     }
 
     /** 私有透传：文本 "P120 C88 R12 H130 S25" 或二进制 AA55 帧。 */
@@ -562,13 +578,13 @@ public final class BleBike implements BikeSource {
         String txt = nusBuffer.toString().toUpperCase(Locale.US);
         float p = extract(txt, 'P', -1); if (p >= 0) { powerW = p; powerMs = now; }
         float c = extract(txt, 'C', -1); if (c >= 0) { cadenceRpm = c; cadenceMs = now; }
-        float r = extract(txt, 'R', -1); if (r >= 0) { res = r; resMs = now; actualRes = (int) r; }
+        float r = extract(txt, 'R', Float.NaN); if (Float.isFinite(r)) { res = r; resMs = now; actualRes = r; }
         float hh = extract(txt, 'H', -1); if (hh >= 0) { hr = hh; hrMs = now; }
         float sp = extract(txt, 'S', -1); if (sp >= 0) { speedKph = sp; speedMs = now; }
         if (v.length >= 8 && (v[0] & 0xFF) == 0xAA && (v[1] & 0xFF) == 0x55) {
             powerW = u16(v[3], v[4]); powerMs = now;
             cadenceRpm = u8(v[5]); cadenceMs = now;
-            res = u8(v[6]); resMs = now; actualRes = (int) res;
+            res = u8(v[6]); resMs = now; actualRes = res;
             log("解析私有二进制帧 AA55");
         }
         emit("厂商透传");
@@ -595,7 +611,7 @@ public final class BleBike implements BikeSource {
         if (now - cadenceMs  < STALE_MS && cadenceRpm >= 0) { s.cadenceRpm = cadenceRpm; s.cadenceValid = true; }
         if (now - speedMs    < STALE_MS && speedKph  >= 0) { s.speedKph = speedKph;  s.speedValid = true; }
         if (now - hrMs       < STALE_MS && hr        >= 0) { s.heartRate = Math.round(hr); s.hrValid = true; }
-        if (now - resMs      < STALE_MS && res       >= 0) { s.resistance = Math.round(res); s.resistanceValid = true; }
+        if (now - resMs      < STALE_MS) { s.resistance = res; s.resistanceValid = true; }
         if (now - distanceMs < STALE_MS) { s.distanceKm = distanceKm; s.distanceValid = true; }
         if (now - caloriesMs < STALE_MS) { s.calories = calories;   s.caloriesValid = true; }
         final Sample f = s;final long observedResAt=resMs;
@@ -607,7 +623,7 @@ public final class BleBike implements BikeSource {
     // FTMS 控制点：串行写入 + RequestControl 门控
     // ------------------------------------------------------------------
 
-    private int decodeResistanceCommand(byte[] p){return p.length>=3?Math.round(s16(p[1],p[2])/10f):p.length>=2?u8(p[1]):-1;}
+    private float decodeResistanceCommand(byte[] p){return p.length>=3?s16(p[1],p[2])/10f:u8(p[1]);}
 
     private void sendControl(byte[] payload, String what, boolean allowWithoutControl) {
         BluetoothGattCharacteristic ctrl = ctrlChar != null ? ctrlChar : findChar(FM_CONTROL);
@@ -649,7 +665,7 @@ public final class BleBike implements BikeSource {
     }
 
     private void flushPendingControl() {
-        if (writingControl || !controlGranted || gatt == null || ctrlChar == null) return;
+        if (writingControl || !controlGranted || !isConnected() || gatt == null || ctrlChar == null) return;
         byte[] next = pendingControl.poll();
         if (next == null) return;
         try {
@@ -680,35 +696,29 @@ public final class BleBike implements BikeSource {
         return true;
     }
 
-    @Override public WriteResult writeResistance(int level, int resistanceMax) {
-        int lv = Math.round(ResistanceScale.target(level,resistanceMin,resistanceMaxSpec,resistanceInc));
+    @Override public WriteResult writeResistance(float level) {
+        float lv = resistanceScale.snap(level);
         if (gatt == null || state != STATE_CONNECTED) {
             lastWriteSent = false;
             lastWriteMessage = "未连接，阻力指令未下发";
             return new WriteResult(false, false, lv, "未连接单车，无法下发阻力");
         }
+        if (!resistanceScaleReady) return new WriteResult(false, supportsResistanceTarget(), lv, "正在读取单车档位范围");
         boolean supported = supportsResistanceTarget();
-        boolean sent = false;
+        String label = ResistanceScale.format(lv);
         // M2M uses verified UINT8 whole levels; standard FTMS keeps SINT16 tenths.
         if (ctrlChar != null && supported) {
             resistanceCommand.request(lv,SystemClock.elapsedRealtime());
-            byte[] command=ResistanceScale.commandForDevice(name,lv,resistanceMin,resistanceMaxSpec,resistanceInc);
-            sendControl(command,"FTMS 0x04 目标阻力 " + lv+" 数据="+Arrays.toString(command), false);
-            sent = true;
+            byte[] command=ResistanceScale.encode(name,lv);
+            sendControl(command,"FTMS 0x04 目标阻力 " + label+" 数据="+Arrays.toString(command), false);
+            lastWriteSent = true;
+            lastWriteMessage = "已提交 FTMS 0x04 目标阻力 " + label + "（等待单车 0x80 响应确认）";
+            return new WriteResult(true, true, lv, "已提交目标 " + label + " 档，等待单车确认");
         }
-        lastWriteSent = sent;
-        if (sent && supported) {
-            lastWriteMessage = "已下发 FTMS 0x04 目标阻力 " + lv + "（等待单车 0x80 响应确认）";
-            return new WriteResult(true, true, lv, "自动阻力：已向单车下发目标 " + lv + " 档，等待单车确认");
-        }
-        if (sent) {
-            lastWriteMessage = "已尝试透传写入 " + lv + "，单车能力未知";
-            return new WriteResult(true, false, lv,
-                    "已尝试写入 " + lv + " 档，但单车未声明支持程序控阻；请以单车实际档位为准");
-        }
+        lastWriteSent = false;
         lastWriteMessage = "单车只读，阻力需手动旋钮";
         return new WriteResult(false, false, lv,
-                "单车不支持程序控阻（只读）：请在单车旋钮上手动调到 " + lv + " 档");
+                "单车不支持程序控阻（只读）：请在单车旋钮上手动调到 " + label + " 档");
     }
 
     @Override public boolean writeTargetPower(int watts) {

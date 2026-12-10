@@ -9,7 +9,7 @@ public class Metrics {
     public float powerW, cadenceRpm, speedKph, distanceKm, caloriesKcal;
     public float targetPowerW, targetResistance, targetCadence;
     public float avgPowerW, normalizedPowerW, intensityFactor, tss, avgCadenceRpm;
-    public int heartRateBpm, resistance, resistanceMax, elapsedSec, remainingSec, stageIndex, stageCount, hrZone;
+    public int heartRateBpm, resistance, resistanceMax, elapsedSec, remainingSec, stageIndex, stageCount, stageRemainingSec, hrZone;
     public String stageName, stageHint, programName, source;
     public boolean finished, paused, autoResistance, isFreeRide;
 }

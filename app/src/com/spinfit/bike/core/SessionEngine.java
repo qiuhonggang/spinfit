@@ -9,7 +9,7 @@ import java.util.Locale;
  *
  * 关键约定：
  *  - 训练时钟按「模拟秒」推进：elapsed += realDtSec * timeScale；暂停/未开始/结束时不推进。
- *  - 阻力：autoResistance=true 取当前段目标阻力（四舍五入并 clamp），否则取手动阻力。
+ *  - 阻力：自动目标随阶段和升阻进度变化，并映射到单车的可用档位。
  *  - hrZone 采用 %maxHR 划分（1:&lt;60、2:&lt;70、3:&lt;80、4:&lt;90、5:&gt;=90）；
  *    当 maxHr 无效时回退到 %FTP 划分（1:&lt;55、2:&lt;75、3:&lt;90、4:&lt;105、5:&gt;=105）。
  *  - 热量：1 kJ 机械功 ≈ 1 kcal 膳食能量（人体效率约 24%，二者近似抵消），故直接用 W·s/1000。
@@ -28,11 +28,12 @@ public class SessionEngine {
     private final int ftpW;
     private final int maxHrBpm;
     private final float weightKg;
-    private final int resistanceMax;
+    private ResistanceScale resistanceScale;
+    private static final int RESISTANCE_RAMP_STEPS = 4;
 
     private float timeScale = 1f;
     private boolean autoResistance = true;
-    private int manualResistance = 0;
+    private float manualResistance = 0;
 
     private boolean running = false;
     private boolean paused = false;
@@ -68,10 +69,15 @@ public class SessionEngine {
 
     public SessionEngine(TrainingProgram program, int ftpW, int maxHrBpm,
                          float weightKg, int resistanceMax) {
+        this(program, ftpW, maxHrBpm, weightKg, new ResistanceScale(0, Math.max(0, resistanceMax), 1));
+    }
+
+    public SessionEngine(TrainingProgram program, int ftpW, int maxHrBpm,
+                         float weightKg, ResistanceScale resistanceScale) {
         this.ftpW = finiteInt(ftpW, 0);
         this.maxHrBpm = finiteInt(maxHrBpm, 0);
         this.weightKg = finiteFloat(weightKg, 0f);
-        this.resistanceMax = Math.max(0, finiteInt(resistanceMax, 0));
+        this.resistanceScale = resistanceScale;
 
         TrainingProgram p = program;
         if (p == null || p.segments == null || p.segments.length == 0) {
@@ -106,12 +112,17 @@ public class SessionEngine {
         return autoResistance;
     }
 
-    /** 手动阻力，clamp 到 0..resistanceMax。 */
-    public void setManualResistance(int level) {
-        this.manualResistance = clamp(finiteInt(level, 0), 0, resistanceMax);
+    public void setResistanceScale(ResistanceScale scale) {
+        if (resistanceScale == scale) return;
+        resistanceScale = scale;
+        setManualResistance(manualResistance);
     }
 
-    public int getManualResistance() {
+    public void setManualResistance(float level) {
+        manualResistance = resistanceScale.snap(level);
+    }
+
+    public float getManualResistance() {
         return manualResistance;
     }
 
@@ -182,28 +193,37 @@ public class SessionEngine {
         return finiteFloat((float) (ftpW * (double) s.targetPowerPct / 100.0), 0f);
     }
 
-    /** resistanceMax * targetResistancePct/100；auto 关闭时返回 manualResistance。 */
+    public float startingResistance() {
+        Segment first = program.segments[locateStage(0)];
+        return resistanceScale.fromPercent(first == null ? 0 : first.targetResistancePct);
+    }
+
+    /** Apply the elapsed-time ramp in course units, then snap to the bike's levels. */
     public float currentTargetResistance() {
-        if (!autoResistance) return (float) manualResistance;
-        Segment s = currentSegment();
-        if (s == null || resistanceMax <= 0) return 0f;
-        return finiteFloat((float) (resistanceMax * (double) s.targetResistancePct / 100.0), 0f);
+        if (!autoResistance) return manualResistance;
+        int index = locateStage(elapsed);
+        Segment stage = program.segments[index];
+        if (stage == null) return resistanceScale.minimum();
+        float percent = stage.targetResistancePct;
+        if (index > 0 && stage.resistanceRampSec > 0) {
+            Segment previous = program.segments[index - 1];
+            if (previous != null && previous.targetResistancePct < percent) {
+                int start = 0;
+                for (int i = 0; i < index; i++) {
+                    Segment earlier = program.segments[i];
+                    if (earlier != null) start += Math.max(0, earlier.durationSec);
+                }
+                double step = Math.floor((elapsed - start) * RESISTANCE_RAMP_STEPS / stage.resistanceRampSec);
+                double fraction = Math.max(0, Math.min(RESISTANCE_RAMP_STEPS, step)) / RESISTANCE_RAMP_STEPS;
+                percent = (float) (previous.targetResistancePct + (percent - previous.targetResistancePct) * fraction);
+            }
+        }
+        return resistanceScale.fromPercent(percent);
     }
 
     public int currentTargetCadence() {
         Segment s = currentSegment();
         return s == null ? 0 : s.targetCadence;
-    }
-
-    /** 实际生效阻力：auto 时目标阻力四舍五入并 clamp；否则手动阻力。 */
-    private int effectiveResistance() {
-        if (!autoResistance) return clamp(manualResistance, 0, resistanceMax);
-        Segment s = currentSegment();
-        if (s == null || resistanceMax <= 0) return 0;
-        double r = resistanceMax * (double) s.targetResistancePct / 100.0;
-        if (Double.isNaN(r) || Double.isInfinite(r)) return 0;
-        long rounded = Math.round(r);
-        return clamp((int) rounded, 0, resistanceMax);
     }
 
     // ------------------------------------------------------------------
@@ -249,7 +269,7 @@ public class SessionEngine {
         setLastSample(powerW, cadenceRpm);
 
         // --- 阻力（先算，速度依赖它）---
-        int resistance = effectiveResistance();
+        float resistance = currentTargetResistance();
 
         // --- 速度：cadence * (0.30 + 0.0015 * resistance)，轻微平滑；停止踩踏时缓慢衰减 ---
         double targetSpeed = (double) cadenceRpm * (0.30 + 0.0015 * (double) resistance);
@@ -327,12 +347,20 @@ public class SessionEngine {
         m.avgCadenceRpm = finiteFloat((float) (elapsed > 0.0 ? cadenceIntegral / elapsed : 0.0), 0f);
 
         m.heartRateBpm = clamp(heartRateBpm, 0, 220);
-        m.resistance = effectiveResistance();
-        m.resistanceMax = resistanceMax;
+        m.resistance = Math.round(m.targetResistance);
+        m.resistanceMax = Math.round(resistanceScale.maximum());
         m.elapsedSec = elapsedSec;
         m.remainingSec = remainingSec;
         m.stageIndex = Math.max(0, locateStage(elapsed));
         m.stageCount = program.segments == null ? 0 : program.segments.length;
+        if (!program.freeRide && m.stageCount > 0) {
+            int stageEnd = 0;
+            for (int i = 0; i <= m.stageIndex; i++) {
+                Segment stage = program.segments[i];
+                if (stage != null) stageEnd += Math.max(0, stage.durationSec);
+            }
+            m.stageRemainingSec = Math.max(0, stageEnd - elapsedSec);
+        }
         m.hrZone = computeHrZone(heartRateBpm, lastPowerW);
 
         m.stageName = seg == null ? "" : nullToEmpty(seg.name);
@@ -540,10 +568,7 @@ public class SessionEngine {
         running = false;
         paused = false;
         // 手动阻力默认从第一段目标档位起步，避免新训练停留在 0 档
-        Segment first = (program.segments != null && program.segments.length > 0)
-                ? program.segments[0] : null;
-        manualResistance = first == null ? 0
-                : clamp(Math.round(resistanceMax * first.targetResistancePct / 100f), 0, resistanceMax);
+        manualResistance = startingResistance();
         if (maxHrBpm > 0) {
             double init = maxHrBpm * 0.55;
             hrModel = init;
